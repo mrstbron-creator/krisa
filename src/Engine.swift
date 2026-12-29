@@ -5,7 +5,7 @@ import Darwin
 
 enum Engine {
 
-    static let version = "0.1.1"
+    static let version = "0.1.2"
     static let historyFile: URL = URL(fileURLWithPath:
         NSHomeDirectory() + "/Library/Logs/krisa/history.jsonl")
 
