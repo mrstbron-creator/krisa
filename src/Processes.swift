@@ -21,6 +21,9 @@ struct ProcInfo: Identifiable {
         pid > 1 && uid == getuid() && pid != getpid() && !ProcInfo.untouchable.contains(name)
     }
 
+    /// Завершить нельзя даже с правами администратора (ядро, launchd).
+    var isUnkillable: Bool { pid <= 1 || name == "kernel_task" }
+
     static let untouchable: Set<String> = ["kernel_task", "launchd", "WindowServer", "loginwindow"]
 }
 
@@ -123,6 +126,44 @@ enum Processes {
         }
         if failures > 0 {
             return "\(target.name): часть процессов не завершилась. Попробуйте принудительное завершение."
+        }
+        return nil
+    }
+
+    /// Завершение через права администратора: для системных и чужих процессов.
+    static func terminateWithAdmin(_ target: ProcInfo) -> String? {
+        guard !target.isUnkillable else {
+            return "«\(target.name)» — часть ядра macOS: завершить нельзя даже с правами администратора."
+        }
+        let fresh = snapshot()
+        guard let root = fresh.first(where: {
+            $0.pid == target.pid && $0.started == target.started && $0.path == target.path
+        }) else { return "\(target.name) уже завершился." }
+
+        // Собираем процесс и всех его потомков, независимо от владельца.
+        var pids: [Int32] = [root.pid]
+        var seen: Set<Int32> = [root.pid]
+        var index = 0
+        while index < pids.count {
+            let parent = pids[index]
+            for process in fresh where process.ppid == parent && seen.insert(process.pid).inserted {
+                pids.append(process.pid)
+            }
+            index += 1
+        }
+
+        let command = "/bin/kill -9 " + pids.map(String.init).joined(separator: " ") + " 2>/dev/null; exit 0"
+        let source = "do shell script \"\(command)\" with administrator privileges"
+        var error: NSDictionary?
+        _ = NSAppleScript(source: source)?.executeAndReturnError(&error)
+        if let error {
+            let message = (error[NSAppleScript.errorMessage] as? String) ?? "неизвестная ошибка"
+            return "Не удалось завершить «\(target.name)»: \(message)"
+        }
+        usleep(400_000)
+        let after = snapshot()
+        if after.contains(where: { $0.pid == root.pid && $0.started == root.started && $0.path == root.path }) {
+            return "Не удалось завершить «\(target.name)» — система защитила процесс."
         }
         return nil
     }

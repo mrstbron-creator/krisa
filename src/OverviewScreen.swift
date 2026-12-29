@@ -237,9 +237,76 @@ final class OverviewScreen: ScreenView {
                                 color: .secondaryLabelColor)
             cpu.alignment = .right
             cpu.widthAnchor.constraint(equalToConstant: 70).isActive = true
-            items.append(hstack([name, spacer(), cpu]))
+
+            // Красная кнопка «УБИТЬ!!!» слева от процента.
+            let kill = PillButton(title: "УБИТЬ!!!", kind: .secondary, target: self, action: #selector(killProcess(_:)))
+            kill.tag = proc.pid ?? 0
+
+            items.append(hstack([name, spacer(), kill, cpu], spacing: 10))
         }
         return CardView(title: "Нагружают сильнее всего", content: items)
+    }
+
+    // MARK: - Завершение процесса
+
+    @objc private func killProcess(_ sender: NSButton) {
+        let pid = Int32(sender.tag)
+        guard let info = model.processSnapshot.first(where: { $0.pid == pid }) else {
+            model.loadStatus()
+            return
+        }
+
+        if info.isUnkillable {
+            let alert = NSAlert()
+            alert.messageText = "«\(info.name)» завершить нельзя"
+            alert.informativeText = "Это часть ядра macOS или launchd. Его не может завершить даже администратор — без него система перестанет работать."
+            alert.addButton(withTitle: "Понятно")
+            NSApp.activate(ignoringOtherApps: true)
+            alert.runModal()
+            return
+        }
+
+        let alert = NSAlert()
+        if info.canKill {
+            alert.messageText = "УБИТЬ «\(info.name)»?"
+            alert.informativeText = "Процесс и его дочерние процессы будут завершены принудительно (SIGKILL). Несохранённые данные могут пропасть."
+            alert.addButton(withTitle: "УБИТЬ!!!")
+            alert.addButton(withTitle: "Отмена")
+            alert.alertStyle = .critical
+            NSApp.activate(ignoringOtherApps: true)
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            DispatchQueue.global(qos: .userInitiated).async {
+                let error = Processes.terminate(info, signal: SIGKILL)
+                DispatchQueue.main.async {
+                    if let error { self.showKillResult(error) }
+                    self.model.loadStatus()
+                }
+            }
+        } else {
+            alert.messageText = "УБИТЬ «\(info.name)» с правами администратора?"
+            alert.informativeText = "Это системный процесс. Потребуется пароль администратора. Внимание: завершение системных процессов может закрыть текущий сеанс или привести к перезагрузке Mac. Несохранённые данные могут пропасть."
+            alert.addButton(withTitle: "УБИТЬ!!!")
+            alert.addButton(withTitle: "Отмена")
+            alert.alertStyle = .critical
+            NSApp.activate(ignoringOtherApps: true)
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            DispatchQueue.global(qos: .userInitiated).async {
+                let error = Processes.terminateWithAdmin(info)
+                DispatchQueue.main.async {
+                    if let error { self.showKillResult(error) }
+                    self.model.loadStatus()
+                }
+            }
+        }
+    }
+
+    private func showKillResult(_ text: String) {
+        let alert = NSAlert()
+        alert.messageText = "Не получилось"
+        alert.informativeText = text
+        alert.addButton(withTitle: "Хорошо")
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
     }
 
     private func rate(_ value: Double) -> String {

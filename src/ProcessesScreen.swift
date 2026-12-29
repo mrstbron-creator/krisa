@@ -136,9 +136,10 @@ final class ProcessesScreen: ScreenView {
 
         // Кнопки: завершение — всегда (если можно), удаление программы — если процесс из приложения.
         var buttons: [NSView] = []
-        let kill = PillButton(title: "Завершить", kind: .secondary, target: self, action: #selector(killTapped(_:)))
+        let kill = PillButton(title: p.canKill ? "Завершить" : "УБИТЬ!!!", kind: .secondary,
+                              target: self, action: #selector(killTapped(_:)))
         kill.tag = Int(p.pid)
-        kill.isEnabled = p.canKill && !busy
+        kill.isEnabled = !p.isUnkillable && !busy
         buttons.append(kill)
 
         if let appPath = Apps.appBundlePath(for: p) {
@@ -154,12 +155,14 @@ final class ProcessesScreen: ScreenView {
 
         if !p.canKill {
             let reason: String
-            if p.isSystem {
-                reason = "Системный процесс — завершить из приложения нельзя."
+            if p.isUnkillable {
+                reason = "Часть ядра macOS — завершить нельзя даже администратору."
+            } else if p.isSystem {
+                reason = "Системный процесс — кнопка запросит пароль администратора. Это может закрыть сеанс."
             } else if p.uid != getuid() {
-                reason = "Процесс другого пользователя — нужны права администратора."
+                reason = "Процесс другого пользователя — кнопка запросит пароль администратора."
             } else {
-                reason = "Этот процесс защищён от завершения."
+                reason = "Этот процесс защищён — кнопка запросит права администратора."
             }
             views.append(makeLabel(reason, font: .systemFont(ofSize: 10.5), color: .tertiaryLabelColor))
         }
@@ -201,31 +204,45 @@ final class ProcessesScreen: ScreenView {
     // MARK: завершение
 
     @objc private func killTapped(_ sender: NSButton) {
-        guard let target = items.first(where: { Int($0.pid) == sender.tag }), target.canKill else { return }
+        guard let target = items.first(where: { Int($0.pid) == sender.tag }), !target.isUnkillable else { return }
 
         let alert = NSAlert()
-        alert.messageText = "Завершить «\(target.name)»?"
-        alert.informativeText = "Будут завершены процесс и его дочерние процессы, запущенные от вашего имени. Несохранённые данные могут пропасть."
-        alert.addButton(withTitle: "Завершить мягко")
-        alert.addButton(withTitle: "Принудительно")
-        alert.addButton(withTitle: "Отмена")
-        alert.alertStyle = .warning
-        NSApp.activate(ignoringOtherApps: true)
+        if target.canKill {
+            alert.messageText = "Завершить «\(target.name)»?"
+            alert.informativeText = "Будут завершены процесс и его дочерние процессы, запущенные от вашего имени. Несохранённые данные могут пропасть."
+            alert.addButton(withTitle: "Завершить мягко")
+            alert.addButton(withTitle: "Принудительно")
+            alert.addButton(withTitle: "Отмена")
+            alert.alertStyle = .warning
+            NSApp.activate(ignoringOtherApps: true)
 
-        let response = alert.runModal()
-        guard response == .alertFirstButtonReturn || response == .alertSecondButtonReturn else { return }
-        let signal: Int32 = response == .alertFirstButtonReturn ? SIGTERM : SIGKILL
-        let snapshot = target
+            let response = alert.runModal()
+            guard response == .alertFirstButtonReturn || response == .alertSecondButtonReturn else { return }
+            let signal: Int32 = response == .alertFirstButtonReturn ? SIGTERM : SIGKILL
+            let snapshot = target
 
-        DispatchQueue.global(qos: .userInitiated).async {
-            let error = Processes.terminate(snapshot, signal: signal)
-            DispatchQueue.main.async {
-                if let error {
-                    self.note = error
-                } else {
-                    self.note = "«\(target.name)»: запрошено завершение (PID \(target.pid))."
+            DispatchQueue.global(qos: .userInitiated).async {
+                let error = Processes.terminate(snapshot, signal: signal)
+                DispatchQueue.main.async {
+                    self.note = error ?? "«\(target.name)»: запрошено завершение (PID \(target.pid))."
+                    self.reload()
                 }
-                self.reload()
+            }
+        } else {
+            alert.messageText = "УБИТЬ «\(target.name)» с правами администратора?"
+            alert.informativeText = "Системный или чужой процесс. Потребуется пароль администратора. Внимание: завершение системных процессов может закрыть сеанс или перезагрузить Mac. Несохранённые данные могут пропасть."
+            alert.addButton(withTitle: "УБИТЬ!!!")
+            alert.addButton(withTitle: "Отмена")
+            alert.alertStyle = .critical
+            NSApp.activate(ignoringOtherApps: true)
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            let snapshot = target
+            DispatchQueue.global(qos: .userInitiated).async {
+                let error = Processes.terminateWithAdmin(snapshot)
+                DispatchQueue.main.async {
+                    self.note = error ?? "«\(target.name)»: убит с правами администратора (PID \(target.pid))."
+                    self.reload()
+                }
             }
         }
     }

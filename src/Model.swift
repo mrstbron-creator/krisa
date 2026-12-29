@@ -11,6 +11,7 @@ final class AppModel {
     var statusError: String?
     var statusLoading = false
     var lastUpdate: Date?
+    var processSnapshot: [ProcInfo] = []
 
     // Очистка
     enum CleanState: Equatable { case idle, scanning, ready, cleaning, failed(String) }
@@ -58,7 +59,9 @@ final class AppModel {
         DispatchQueue.global(qos: .userInitiated).async {
             defer { DispatchQueue.main.async { self.statusLoading = false; self.notify() } }
             let snapshot = Engine.statusSnapshot()
+            let procs = Processes.snapshot()
             DispatchQueue.main.async {
+                self.processSnapshot = procs
                 self.status = snapshot
                 self.statusError = nil
                 self.lastUpdate = Date()
