@@ -7,10 +7,11 @@ APP="$ROOT/Крыса.app"
 BUILD="$ROOT/build"
 ICONSET="$BUILD/AppIcon.iconset"
 
-echo "== компиляция =="
+echo "== компиляция (arm64 + x86_64) =="
 mkdir -p "$BUILD"
-swiftc -swift-version 5 -O "$ROOT"/src/*.swift -o "$BUILD/Krisa" \
-    -framework AppKit
+swiftc -swift-version 5 -O -target arm64-apple-macos13.0 "$ROOT"/src/*.swift -o "$BUILD/Krisa-arm64" -framework AppKit
+swiftc -swift-version 5 -O -target x86_64-apple-macos13.0 "$ROOT"/src/*.swift -o "$BUILD/Krisa-x86_64" -framework AppKit
+lipo -create "$BUILD/Krisa-arm64" "$BUILD/Krisa-x86_64" -output "$BUILD/Krisa"
 
 echo "== значок =="
 rm -rf "$ICONSET"
